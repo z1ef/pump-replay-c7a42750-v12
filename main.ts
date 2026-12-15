@@ -34,8 +34,8 @@
 import { runBot, type Batch, type BotState, type OrderInput, type Pubkey } from './vendor/makefun-bot.ts';
 
 const MIN_BUY = 10_000_000n; // 0.01 SOL, the round-trip guardrail floor
-const BUY_SLIPPAGE_BPS = 700;
-const PROBE_SLIPPAGE_BPS = 2500;
+const BUY_SLIPPAGE_BPS = 2000;
+const PROBE_SLIPPAGE_BPS = 4500;
 const SELL_SLIPPAGE_BPS = 10_000;
 
 // Runner tier: proven-demand launches, moderate creator commitment.
@@ -72,6 +72,7 @@ interface TapePrint {
   buy: boolean;
   user: Pubkey;
   sol: number;
+  price: number;
 }
 
 interface CoinInfo {
@@ -133,6 +134,21 @@ function windowStats(c: CoinInfo, slot: number, span: number): { netSol: number;
   return { netSol, buyers: buyers.size };
 }
 
+// How far the price has moved since the last print at or before slot-2.
+// Entries only fire on reasonably calm curves: with a 2-slot execution
+// latency, chasing a vertical candle mostly buys a slippage rejection
+// or the top of the move.
+function recentMove(c: CoinInfo, slot: number, price: number): number {
+  let past = 0;
+  for (const p of c.tape) {
+    if (p.slot <= slot - 2 && p.price > 0) past = p.price;
+  }
+  return past > 0 ? Math.abs(price / past - 1) : 0;
+}
+
+const RUNNER_CALM = 0.25;
+const PROBE_CALM = 0.3;
+
 await runBot({
   onBatch(state: BotState, batch: Batch): OrderInput[] {
     const slot = batch.slot;
@@ -176,7 +192,7 @@ await runBot({
         const c = coins.get(e.mint);
         if (c !== undefined) {
           const sol = Number(BigInt(e.quote_amount)) / 1e9;
-          c.tape.push({ slot: e.slot, buy: e.is_buy, user: e.user, sol });
+          c.tape.push({ slot: e.slot, buy: e.is_buy, user: e.user, sol, price: priceOf(BigInt(e.virtual_quote_reserves), BigInt(e.virtual_token_reserves)) });
           if (c.tape.length > 64) c.tape.splice(0, c.tape.length - 64);
           if (!e.is_buy) {
             c.lastSellSlot = e.slot;
@@ -309,6 +325,7 @@ await runBot({
         mult >= MIN_PRICE_MULT &&
         slot - c.lastSellSlot > NO_SELL_SLOTS &&
         curve.real_quote_reserves >= MIN_REAL_SOL &&
+        recentMove(c, slot, price) <= RUNNER_CALM &&
         !c.creatorSold;
       if (runnerOk) {
         const { netSol, buyers } = windowStats(c, slot, 12);
@@ -322,6 +339,8 @@ await runBot({
         roundTripped.size < PROBE_RT_TARGET &&
         !roundTripped.has(mint) &&
         (probeTries.get(mint) ?? 0) < PROBE_MAX_TRIES &&
+        slot >= (cooldownUntil.get(mint) ?? -1) &&
+        recentMove(c, slot, price) <= PROBE_CALM &&
         curve.real_quote_reserves >= PROBE_MIN_REAL_SOL &&
         age >= 0 &&
         age <= 2000
