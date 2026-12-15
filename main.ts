@@ -5,22 +5,24 @@
 // score carried by two or three coins, which collapses when the dev window
 // is rebuilt with different coins. This version is built the other way
 // round. It takes one launch shape — a creator who committed a moderate
-// 0.3-2.0 SOL in the create slot, a price that then proved demand by
-// reaching 1.9x the create price inside 180 slots, no sell in the last
-// 5 slots, at least 3 SOL of real reserves, and fresh net inflow from at
-// least 3 other wallets in the last 12 slots — and spreads a deliberately
-// modest 1.6 SOL stake over as many of those launches as the window
-// offers. Many small wins are the goal; no single coin is allowed to
-// matter much.
+// 0.4-1.5 SOL in the create slot, a price that then proved demand by
+// reaching 2x the create price inside 150 slots, no sell in the last
+// 6 slots, at least 4 SOL of real reserves, and fresh net inflow from at
+// least 3 other wallets in the last 10 slots — and spreads a capped
+// 2.5 SOL stake over as many of those launches as the window offers.
+// Many small wins are the goal; no single coin is allowed to matter
+// much. (Parameters retuned 2026-12-15 toward the Dec 15 sprint's
+// stress-positive region after the kit stress copies showed the wider
+// creator-stake band leaning on a few coins.)
 //
-// Positions are built in tranches at the per-batch size cap: a 0.25 SOL
+// Positions are built in tranches at the per-batch size cap: a 0.3 SOL
 // opener, then adds only while the price holds at or above the last buy
 // and no sell printed in the last 3 slots. Half the position banks at
-// +18% liquidation value; the rest rides a 10% trailing stop armed at
-// +18% with a breakeven floor. Losers are cut at -5%, nothing is held
-// past 140 slots, and a creator sell ends the trade immediately. A coin
-// may be re-entered up to 3 times after a 40-slot cooldown if the shape
-// fires again.
+// +20% liquidation value; the rest rides a 12% trailing stop armed at
+// +20% with a breakeven floor. Losers are cut at -5%, nothing is held
+// past 160 slots, and a creator sell ends the trade immediately. A coin
+// may be re-entered once after a 30-slot cooldown if the shape fires
+// again.
 //
 // Breadth for the 20-coin guardrail comes from micro probes: 0.02 SOL
 // round trips on liquid curves (real reserves at least 1.5 SOL), sold
@@ -40,23 +42,23 @@ const SELL_SLIPPAGE_BPS = 10_000;
 
 // Runner tier: proven-demand launches, moderate creator commitment.
 const MAX_AGE_SLOTS = 150;
-const DEV_BUY_MIN = 350_000_000n; // 0.35 SOL
-const DEV_BUY_MAX = 1_800_000_000n; // 1.8 SOL
+const DEV_BUY_MIN = 400_000_000n; // 0.4 SOL
+const DEV_BUY_MAX = 1_500_000_000n; // 1.5 SOL
 const MIN_PRICE_MULT = 2.0;
 const NO_SELL_SLOTS = 6;
 const MIN_REAL_SOL = 4_000_000_000n;
-const MIN_BUYERS_12 = 3;
-const STAKE_CAP = 2_000_000_000n; // 2.0 SOL per coin, hard anti-concentration cap
+const MIN_BUYERS_10 = 3;
+const STAKE_CAP = 2_500_000_000n; // 2.5 SOL per coin, hard anti-concentration cap
 const OPENER = 300_000_000n;
-const TP1_GAIN = 0.18;
+const TP1_GAIN = 0.2;
 const STOP_LOSS = 0.05;
-const TRAIL = 0.1;
-const TRAIL_ARM = 0.18;
-const MAX_HOLD_SLOTS = 150;
+const TRAIL = 0.12;
+const TRAIL_ARM = 0.2;
+const MAX_HOLD_SLOTS = 160;
 const ADD_NO_SELL_SLOTS = 3;
 const ADD_MIN_GAP = 2;
 const MAX_ENTRIES_PER_COIN = 2;
-const COOLDOWN_SLOTS = 35;
+const COOLDOWN_SLOTS = 30;
 const CASH_FLOOR = 2_000_000_000n; // keep 2 SOL of the 10 uncommitted
 
 // Probe tier: cheap breadth for the 20-coin minimum bar.
@@ -118,9 +120,12 @@ function liquidationValue(state: BotState, mint: Pubkey): bigint {
   const vt = curve.virtual_token_reserves;
   const vq = curve.virtual_quote_reserves;
   if (vt === 0n || vq === 0n) return 0n;
-  const gross = (vq * t) / (vt + t);
+  let gross = (vq * t) / (vt + t);
+  // A sell cannot extract more SOL than the curve actually holds.
+  if (gross > curve.real_quote_reserves) gross = curve.real_quote_reserves;
   const feeBps = BigInt(state.hello.fees.protocol_bps_fallback + state.hello.fees.creator_bps_fallback);
-  return gross - (gross * feeBps) / 10_000n;
+  const net = gross - (gross * feeBps) / 10_000n;
+  return net > 0n ? net : 0n;
 }
 
 function windowStats(c: CoinInfo, slot: number, span: number): { netSol: number; buyers: number } {
@@ -328,8 +333,8 @@ await runBot({
         recentMove(c, slot, price) <= RUNNER_CALM &&
         !c.creatorSold;
       if (runnerOk) {
-        const { netSol, buyers } = windowStats(c, slot, 12);
-        if (buyers >= MIN_BUYERS_12 && netSol > 0) {
+        const { netSol, buyers } = windowStats(c, slot, 10);
+        if (buyers >= MIN_BUYERS_10 && netSol > 0) {
           cands.push({ mint, score: mult * 1000 + buyers * 10 + Math.min(netSol, 50) });
           continue;
         }
