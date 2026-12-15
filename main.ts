@@ -226,12 +226,12 @@ await runBot({
         }
       }
       if (sellAll) {
-        orders.push({ side: 'sell', mint, amount: pos.token_amount, max_slippage_bps: SELL_SLIPPAGE_BPS });
+        orders.push({ side: 'sell', mint, token_amount: pos.token_amount, max_slippage_bps: SELL_SLIPPAGE_BPS });
         h.exiting = true;
       } else if (sellHalf) {
         const half = pos.token_amount / 2n;
         if (half > 0n) {
-          orders.push({ side: 'sell', mint, amount: half, max_slippage_bps: SELL_SLIPPAGE_BPS });
+          orders.push({ side: 'sell', mint, token_amount: half, max_slippage_bps: SELL_SLIPPAGE_BPS });
           h.tp1Done = true;
           h.peakValue = value;
         }
@@ -257,7 +257,7 @@ await runBot({
       if (amount < MIN_BUY) continue;
       if (state.freeCashLamports() - amount - tx < CASH_FLOOR) continue;
       if (orders.length >= state.hello.caps.max_orders_per_batch) break;
-      orders.push({ side: 'buy', mint, amount, max_slippage_bps: BUY_SLIPPAGE_BPS });
+      orders.push({ side: 'buy', mint, quote_lamports: amount, max_slippage_bps: BUY_SLIPPAGE_BPS });
       h.committed += amount;
       h.lastBuySlot = slot;
       h.lastBuyPrice = price;
@@ -325,7 +325,7 @@ await runBot({
       if (state.freeCashLamports() - amount - tx < CASH_FLOOR) continue;
       const curve = state.curves.get(cand.mint);
       if (curve === undefined) continue;
-      orders.push({ side: 'buy', mint: cand.mint, amount, max_slippage_bps: BUY_SLIPPAGE_BPS });
+      orders.push({ side: 'buy', mint: cand.mint, quote_lamports: amount, max_slippage_bps: BUY_SLIPPAGE_BPS });
       held.set(cand.mint, {
         kind: 'runner',
         entrySlot: slot,
@@ -349,7 +349,7 @@ await runBot({
       const amount = cap < PROBE_STAKE ? cap : PROBE_STAKE;
       if (amount < MIN_BUY) continue;
       if (state.freeCashLamports() - amount - tx < CASH_FLOOR) continue;
-      orders.push({ side: 'buy', mint: cand.mint, amount, max_slippage_bps: PROBE_SLIPPAGE_BPS });
+      orders.push({ side: 'buy', mint: cand.mint, quote_lamports: amount, max_slippage_bps: PROBE_SLIPPAGE_BPS });
       held.set(cand.mint, {
         kind: 'probe',
         entrySlot: slot,
