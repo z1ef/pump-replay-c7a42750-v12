@@ -39,24 +39,24 @@ const PROBE_SLIPPAGE_BPS = 2500;
 const SELL_SLIPPAGE_BPS = 10_000;
 
 // Runner tier: proven-demand launches, moderate creator commitment.
-const MAX_AGE_SLOTS = 180;
-const DEV_BUY_MIN = 300_000_000n; // 0.3 SOL
-const DEV_BUY_MAX = 2_000_000_000n; // 2.0 SOL
-const MIN_PRICE_MULT = 1.9;
-const NO_SELL_SLOTS = 5;
-const MIN_REAL_SOL = 3_000_000_000n;
+const MAX_AGE_SLOTS = 150;
+const DEV_BUY_MIN = 350_000_000n; // 0.35 SOL
+const DEV_BUY_MAX = 1_800_000_000n; // 1.8 SOL
+const MIN_PRICE_MULT = 2.0;
+const NO_SELL_SLOTS = 6;
+const MIN_REAL_SOL = 4_000_000_000n;
 const MIN_BUYERS_12 = 3;
-const STAKE_CAP = 1_600_000_000n; // 1.6 SOL per coin, hard anti-concentration cap
-const OPENER = 250_000_000n;
+const STAKE_CAP = 2_000_000_000n; // 2.0 SOL per coin, hard anti-concentration cap
+const OPENER = 300_000_000n;
 const TP1_GAIN = 0.18;
 const STOP_LOSS = 0.05;
 const TRAIL = 0.1;
 const TRAIL_ARM = 0.18;
-const MAX_HOLD_SLOTS = 140;
+const MAX_HOLD_SLOTS = 150;
 const ADD_NO_SELL_SLOTS = 3;
 const ADD_MIN_GAP = 2;
-const MAX_ENTRIES_PER_COIN = 3;
-const COOLDOWN_SLOTS = 40;
+const MAX_ENTRIES_PER_COIN = 2;
+const COOLDOWN_SLOTS = 35;
 const CASH_FLOOR = 2_000_000_000n; // keep 2 SOL of the 10 uncommitted
 
 // Probe tier: cheap breadth for the 20-coin minimum bar.
@@ -64,7 +64,7 @@ const PROBE_STAKE = 20_000_000n;
 const PROBE_MIN_REAL_SOL = 1_500_000_000n;
 const PROBE_HOLD_SLOTS = 3;
 const PROBE_MAX_OPEN = 2;
-const PROBE_RT_TARGET = 26;
+const PROBE_RT_TARGET = 24;
 const PROBE_MAX_TRIES = 3;
 
 interface TapePrint {
@@ -195,6 +195,23 @@ await runBot({
     const pendingSell = new Set<Pubkey>();
     for (const p of state.pending.values()) {
       (p.order.side === 'buy' ? pendingBuy : pendingSell).add(p.order.mint);
+    }
+
+    // A buy the harness rejected (slippage after the 2-slot latency, a
+    // cap) never becomes a position. Drop such phantom holdings a few
+    // slots after their last buy so the coin stops re-firing orders and
+    // the position slot frees up; the coin cools down before any retry.
+    for (const [mint, h] of held) {
+      const pos = state.positions.get(mint);
+      const hasPos = pos !== undefined && pos.token_amount > 0n;
+      if (!hasPos && !pendingBuy.has(mint) && slot - h.lastBuySlot > 3) {
+        held.delete(mint);
+        cooldownUntil.set(mint, slot + COOLDOWN_SLOTS);
+        if (h.kind === 'runner') {
+          const n = entryCount.get(mint) ?? 0;
+          if (n > 0) entryCount.set(mint, n - 1);
+        }
+      }
     }
 
     // ---- exits -------------------------------------------------------
